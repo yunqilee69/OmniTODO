@@ -239,8 +239,37 @@ pub async fn attachment_list(state: State<'_, AppState>, task_id: String) -> R<V
 }
 
 #[tauri::command]
-pub async fn attachment_open(state: State<'_, AppState>, id: String) -> R<String> {
-    Ok(state.core.attachment_open_path(&id).await?.display().to_string())
+pub async fn attachment_open(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let path = state.core.attachment_open_path(&id).await?;
+    let path_string = path.to_string_lossy().into_owned();
+    if let Err(err) = app.opener().open_path(path_string, None::<String>) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        return Err(omnitodo_core::error::CoreError::Io(std::io::Error::other(err.to_string())).into());
+    }
+    // External applications may open the copy asynchronously. Keep it briefly,
+    // then remove the private directory; the managed original is never touched.
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn attachment_preview(
+    state: State<'_, AppState>,
+    id: String,
+) -> R<omnitodo_core::domain::AttachmentPreview> {
+    Ok(state.core.attachment_preview(&id).await?)
 }
 
 #[tauri::command]

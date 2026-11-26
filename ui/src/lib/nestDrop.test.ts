@@ -4,6 +4,7 @@ import {
   indentDeltaFromDrag,
   planPlacement,
   resolveDropBand,
+  resolveTaskDropBand,
   type VisibleRow,
 } from "./nestDrop";
 
@@ -39,6 +40,13 @@ describe("resolveDropBand", () => {
     // row without an unclaimed pixel between them.
     expect(resolveDropBand(ROW / 2, ROW)).toBe("after");
     expect(resolveDropBand(ROW - 1, ROW)).toBe("after");
+  });
+
+  it("keeps an explicit middle target for nesting", () => {
+    expect(resolveTaskDropBand(ROW * 0.3, ROW)).toBe("inside");
+    expect(resolveTaskDropBand(ROW * 0.69, ROW)).toBe("inside");
+    expect(resolveTaskDropBand(ROW * 0.29, ROW)).toBe("before");
+    expect(resolveTaskDropBand(ROW * 0.7, ROW)).toBe("after");
   });
 
   it("falls back to before for a row with no measurable height", () => {
@@ -119,6 +127,29 @@ describe("planPlacement", () => {
         parent: null,
         order: ["a", "s", "b", "c"],
       });
+    });
+  });
+
+  describe("explicit middle nesting", () => {
+    it("makes the hovered row the parent without sideways travel", () => {
+      expect(plan(flat, { activeId: "c", overId: "a", band: "inside" })).toEqual({
+        depth: 1,
+        parent: "a",
+        order: ["c"],
+      });
+    });
+
+    it("refuses a drop on itself, a descendant, or past the depth cap", () => {
+      const deep = [
+        row("a"),
+        row("b", 1, "a"),
+        row("c", 2, "b"),
+        row("d", 3, "c"),
+        row("e", 4, "d"),
+      ];
+      expect(plan(flat, { activeId: "a", overId: "a", band: "inside" })).toBeNull();
+      expect(plan(deep, { activeId: "a", overId: "c", band: "inside" })).toBeNull();
+      expect(plan(deep, { activeId: "a", overId: "e", band: "inside" })).toBeNull();
     });
   });
 

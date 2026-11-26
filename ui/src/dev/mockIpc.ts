@@ -9,6 +9,7 @@
 //! entry never imports it, so nothing here ships.
 
 import type {
+  AttachmentDto,
   Page,
   Priority,
   ProjectDto,
@@ -219,6 +220,7 @@ let sections: SectionDto[] = [
 ];
 
 let tags: TagDto[] = [{ id: HOME, name: "家庭", color: null, count: 2 }];
+let attachments: AttachmentDto[] = [];
 
 const settings = new Map<string, unknown>([
   ["ui.theme", "dark"],
@@ -395,6 +397,25 @@ function page(items: TaskDto[], raw: Record<string, unknown> | undefined): Page<
 const findTask = (id: string) => tasks.find((t) => t.id === id);
 
 /** Handlers keyed by Tauri command; anything unhandled resolves to null. */
+function addMockAttachment(taskId: string, path: string): AttachmentDto {
+  const name = path.split(/[/\\]/).pop() || "file";
+  const attachment: AttachmentDto = {
+    id: newId("att"),
+    task_id: taskId,
+    file_name: name,
+    storage_kind: "managed",
+    rel_path: null,
+    mime_type: null,
+    size_bytes: 1,
+    sha256: null,
+    created_at: Date.now(),
+  };
+  attachments = [...attachments, attachment];
+  const task = findTask(taskId);
+  if (task) task.has_attachments = true;
+  return attachment;
+}
+
 function buildHandlers(): Record<string, (args: Record<string, unknown>) => unknown> {
   // MCP panel state. Mutable so the token controls, the HTTP switch and the
   // write switch can actually be exercised in the preview rather than only
@@ -550,6 +571,23 @@ function buildHandlers(): Record<string, (args: Record<string, unknown>) => unkn
         const task = findTask(id);
         if (task) task.sort_order = index;
       });
+      return null;
+    },
+    attachment_add_blob: ({ taskId, path }) => addMockAttachment(String(taskId), String(path ?? "")),
+    attachment_add_managed: ({ taskId, path }) => addMockAttachment(String(taskId), String(path ?? "")),
+    attachment_list: ({ taskId }) => attachments.filter((a) => a.task_id === taskId),
+    attachment_open: () => null,
+    attachment_preview: ({ id }) => {
+      const attachment = attachments.find((a) => a.id === id);
+      if (!attachment) return { data: null, reason: "missing" };
+      const ext = attachment.file_name.split(".").pop()?.toLowerCase();
+      if (!ext || !["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"].includes(ext)) {
+        return { data: null, reason: "not-image" };
+      }
+      return { data: [137, 80, 78, 71], reason: null };
+    },
+    attachment_remove: ({ id }) => {
+      attachments = attachments.filter((a) => a.id !== id);
       return null;
     },
     task_bulk_update: ({ ids, patch }) => {

@@ -14,6 +14,9 @@ import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api } from "./api/client";
 import { TaskDndProvider } from "./components/DndProvider";
 import NavMenu from "./components/NavMenu";
+import ProjectSettingsDialog, {
+  ProjectSettingsProvider,
+} from "./components/ProjectSettingsDialog";
 import QuickAddPanel from "./components/QuickAddPanel";
 import ReminderToasts from "./components/ReminderToasts";
 import SidebarToggle from "./components/SidebarToggle";
@@ -42,6 +45,7 @@ export default function App() {
   const setTheme = useUiStore((s) => s.setTheme);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const openQuickAdd = useUiStore((s) => s.openQuickAdd);
+  const [projectSettingsId, setProjectSettingsId] = useState<string | null>(null);
   const navigate = useNavigate();
   const location = useLocation();
   const [term, setTerm] = useState("");
@@ -117,6 +121,13 @@ export default function App() {
   return (
     <ConfigProvider theme={buildAntdTheme(resolved)} locale={zhCN} componentSize="middle">
       <AntApp>
+        <ProjectSettingsProvider
+          value={{
+            projectId: projectSettingsId,
+            open: (id) => setProjectSettingsId(id),
+            close: () => setProjectSettingsId(null),
+          }}
+        >
         <TaskDndProvider>
           <Layout className="app-grain h-screen">
             <Layout.Sider
@@ -218,7 +229,13 @@ export default function App() {
           </Layout>
           <QuickAddPanel />
           <ReminderToasts />
+          <ProjectSettingsDialog
+            projectId={projectSettingsId}
+            open={projectSettingsId !== null}
+            onClose={() => setProjectSettingsId(null)}
+          />
         </TaskDndProvider>
+        </ProjectSettingsProvider>
       </AntApp>
     </ConfigProvider>
   );

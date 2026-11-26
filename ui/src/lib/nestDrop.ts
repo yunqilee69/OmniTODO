@@ -40,7 +40,12 @@ import { MAX_TASK_DEPTH, ROW_INDENT_STEP } from "./layout";
  */
 export const BEFORE_BAND = 0.5;
 
+/** The explicit child target occupies the middle of a task row. */
+export const NEST_BAND_START = 0.3;
+export const NEST_BAND_END = 0.7;
+
 export type DropBand = "before" | "after";
+export type TaskDropBand = DropBand | "inside";
 
 /** A row the user can see, in display order. */
 export interface VisibleRow {
@@ -62,12 +67,24 @@ export interface Placement {
   order: string[];
 }
 
-/** Which gap of the hovered row the pointer is in. */
+/**
+ * Which part of the hovered row the pointer is in.
+ *
+ * The middle is the only place that means "make this row the parent". The top
+ * and bottom remain the gaps used for ordinary sorting, so merely being nearest
+ * a row is never enough to nest into it.
+ */
 export function resolveDropBand(offsetY: number, height: number): DropBand {
-  // A row with no measurable height (mid-layout, or hidden) has no bands to
-  // split, and "before" is the harmless reading.
   if (height <= 0) return "before";
   return offsetY < height * BEFORE_BAND ? "before" : "after";
+}
+
+/** List-only split: the middle is an explicit child target. */
+export function resolveTaskDropBand(offsetY: number, height: number): TaskDropBand {
+  if (height <= 0) return "before";
+  const ratio = offsetY / height;
+  if (ratio >= NEST_BAND_START && ratio < NEST_BAND_END) return "inside";
+  return ratio < NEST_BAND_START ? "before" : "after";
 }
 
 /**
@@ -141,6 +158,11 @@ function parentFor(args: {
 }
 
 /** True when `candidate` sits anywhere under `ancestor` in the visible rows. */
+function descendantDepth(rows: readonly VisibleRow[], id: string): number {
+  const children = rows.filter((row) => row.parentId === id);
+  return children.reduce((max, child) => Math.max(max, 1 + descendantDepth(rows, child.id)), 0);
+}
+
 function isUnder(rows: readonly VisibleRow[], candidate: string, ancestor: string): boolean {
   const byId = new Map(rows.map((r) => [r.id, r]));
   const seen = new Set<string>();
@@ -169,13 +191,14 @@ export function planPlacement(args: {
   rows: readonly VisibleRow[];
   activeId: string;
   overId: string;
-  band: DropBand;
+  band: TaskDropBand;
   indentDelta: number;
 }): Placement | null {
   const { rows, activeId, overId, band, indentDelta } = args;
   if (activeId === overId) return null;
   const over = rows.find((r) => r.id === overId);
   if (!over) return null;
+  if (band === "inside") return planNestInto(rows, activeId, over);
 
   const active = rows.find((r) => r.id === activeId) ?? null;
   // The dragged row leaves the list first, so every index below is measured in
@@ -225,4 +248,30 @@ export function planPlacement(args: {
   }
 
   return { depth, parent, order };
+}
+
+/**
+ * File the dragged task directly under the explicitly targeted row.
+ *
+ * This is deliberately independent of horizontal travel: the middle of the row
+ * is the explicit parent target. A drop on the task itself, on one of its
+ * descendants, or one that would exceed the depth cap writes nothing.
+ */
+function planNestInto(
+  rows: readonly VisibleRow[],
+  activeId: string,
+  parent: VisibleRow,
+): Placement | null {
+  const active = rows.find((r) => r.id === activeId) ?? null;
+  if (parent.id === activeId || isUnder(rows, parent.id, activeId)) return null;
+  const branchDepth = descendantDepth(rows, activeId);
+  if (parent.depth + 1 + branchDepth >= MAX_TASK_DEPTH) return null;
+
+  const rest = rows.filter((r) => r.id !== activeId);
+  const children = rest.filter((r) => r.parentId === parent.id).map((r) => r.id);
+  const order = [...children, activeId];
+  if (active?.parentId === parent.id && children[children.length - 1] === activeId) {
+    return null;
+  }
+  return { depth: parent.depth + 1, parent: parent.id, order };
 }

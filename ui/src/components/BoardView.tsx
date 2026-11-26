@@ -290,23 +290,6 @@ export default function BoardView({
               />
             );
           })}
-          {/* The add-section column is a column too: same width, same full
-              height, same corner — dashed and unfilled, because it is a slot
-              where a column will be, not a column. */}
-          <div
-            className="flex shrink-0 flex-col rounded-lg border border-dashed"
-            style={{ width: COLUMN_WIDTH, borderColor: "var(--border-strong)" }}
-          >
-            <button
-              type="button"
-              onClick={sections.promptCreate}
-              className="composer-trigger composer-trigger--board flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-body"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <PlusOutlined style={{ fontSize: 13, color: "var(--accent)" }} aria-hidden="true" />
-              添加板块
-            </button>
-          </div>
         </div>
 
         <DragOverlay dropAnimation={null}>

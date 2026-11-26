@@ -109,6 +109,7 @@ pub fn run() {
             commands::attachment_add_managed,
             commands::attachment_list,
             commands::attachment_open,
+            commands::attachment_preview,
             commands::attachment_remove,
             commands::search_query,
             commands::quickadd_parse,

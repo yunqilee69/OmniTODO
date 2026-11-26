@@ -8,9 +8,12 @@ import {
   MoreOutlined,
   PlusOutlined,
 } from "@ant-design/icons";
+import { useDroppable } from "@dnd-kit/core";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { SectionDto } from "../api/client";
 import { rowRuleInset } from "../lib/layout";
+import { NO_SECTION } from "../lib/sections";
+import { sectionDropId, useTaskDropHighlight } from "./DndProvider";
 
 /**
  * A section's header line in the list view (design §5.9).
@@ -45,6 +48,8 @@ export default function SectionHeader({
   style,
   className = "",
   domAttrs,
+  listId,
+  projectId,
 }: {
   /** The section, or `null` for the leading "no section" group. */
   section: SectionDto | null;
@@ -62,6 +67,9 @@ export default function SectionHeader({
   style?: CSSProperties;
   className?: string;
   domAttrs?: Record<string, string>;
+  /** The rendered list this header belongs to, when it can receive a task. */
+  listId?: string;
+  projectId?: string;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(section?.name ?? "");
@@ -73,6 +81,14 @@ export default function SectionHeader({
 
   const name = section?.name ?? "无板块";
   const named = section !== null;
+  const sectionKey = section?.id ?? NO_SECTION;
+  const dropId = sectionDropId(sectionKey);
+  const highlighted = useTaskDropHighlight() === dropId;
+  const { setNodeRef, isOver } = useDroppable({
+    id: dropId,
+    disabled: !listId,
+    data: { kind: "section", sectionId: section?.id ?? null, listId, projectId },
+  });
 
   const commitRename = () => {
     setEditing(false);
@@ -101,18 +117,22 @@ export default function SectionHeader({
 
   return (
     <li
-      ref={innerRef}
+      ref={(el) => {
+        setNodeRef(el);
+        innerRef?.(el);
+      }}
       {...domAttrs}
       style={{ "--rule-inset": `${rowRuleInset(0)}px`, ...style } as CSSProperties}
-      className={`task-row group relative flex items-center gap-2 py-1.5 pr-3 pl-3 ${className}`}
+      className={`task-row group relative flex items-center gap-2 py-1.5 pr-3 pl-3 ${
+        highlighted || isOver ? "ring-2 ring-inset ring-[var(--accent)]" : ""
+      } ${className}`}
     >
       {/* Both lead gutters are reserved exactly as a task row reserves them, so
           the section name sits on the same left edge as the titles beneath it —
           and the caret lands in the slot a task row uses for its own caret. */}
       <span className="flex h-[1.5em] w-4 shrink-0 items-center justify-center" />
       <span className="flex h-[1.5em] w-4 shrink-0 items-center justify-center">
-        {named && (
-          <Button
+        <Button
             type="text"
             size="small"
             style={{ padding: 0, width: 16, height: 16, minWidth: 16 }}
@@ -129,7 +149,6 @@ export default function SectionHeader({
               />
             }
           />
-        )}
       </span>
 
       {editing ? (
@@ -185,26 +204,6 @@ export default function SectionHeader({
           </Dropdown>
         )}
       </span>
-    </li>
-  );
-}
-
-/** The "add a section" row that closes a sectioned list. */
-export function AddSectionRow({ onAdd }: { onAdd: () => void }) {
-  return (
-    <li
-      style={{ "--rule-inset": `${rowRuleInset(0)}px` } as CSSProperties}
-      className="relative"
-    >
-      <button
-        type="button"
-        onClick={onAdd}
-        className="composer-trigger flex w-full items-center gap-2 py-1.5 text-body"
-        style={{ color: "var(--text-secondary)", paddingInlineStart: rowRuleInset(0) }}
-      >
-        <PlusOutlined style={{ fontSize: 13, color: "var(--accent)" }} aria-hidden="true" />
-        添加板块
-      </button>
     </li>
   );
 }

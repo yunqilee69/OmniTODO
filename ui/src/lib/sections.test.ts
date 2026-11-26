@@ -8,8 +8,10 @@ import {
   NO_SECTION,
   planCardDrop,
   planColumnReorder,
+  planSectionHeaderDrop,
   sectionForSlot,
   sectionNameTaken,
+  sectionPatchForDrop,
 } from "./sections";
 
 const section = (id: string, name: string, sort_order = 0): SectionDto => ({
@@ -151,6 +153,40 @@ describe("planColumnReorder", () => {
     expect(
       planColumnReorder({ sectionIds: ids, activeId: "s-a", overId: "nope", band: "before" }),
     ).toBeNull();
+  });
+});
+
+describe("planSectionHeaderDrop", () => {
+  const tasks = [task("a"), task("b", A.id), task("c", A.id)];
+
+  it("appends a root task to an empty or folded section", () => {
+    expect(planSectionHeaderDrop({ tasks, active: task("a"), toSectionId: B.id })).toEqual({
+      order: ["b", "c", "a"],
+    });
+  });
+
+  it("clears the section when dropped on the unfiled header", () => {
+    expect(planSectionHeaderDrop({ tasks, active: task("c", A.id), toSectionId: null })).toEqual({
+      order: ["a", "c", "b"],
+    });
+  });
+
+  it("is a no-op inside the task's current section", () => {
+    expect(planSectionHeaderDrop({ tasks, active: task("b", A.id), toSectionId: A.id })).toBeNull();
+  });
+});
+
+describe("sectionPatchForDrop", () => {
+  it("clears a known section when the destination has no section", () => {
+    expect(sectionPatchForDrop(A.id, null)).toEqual({ clear_section_id: true });
+  });
+
+  it("does not clear a section when the task stays in its section", () => {
+    expect(sectionPatchForDrop(A.id, A.id)).toEqual({});
+  });
+
+  it("does not change a section when the source is unknown", () => {
+    expect(sectionPatchForDrop(undefined, null)).toEqual({});
   });
 });
 

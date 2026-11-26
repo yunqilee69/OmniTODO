@@ -18,7 +18,7 @@ import { useTaskMutations } from "../hooks/useTaskMutations";
 import { shouldVirtualize } from "../lib/list";
 import { groupBySection, NO_SECTION, type SectionGroup } from "../lib/sections";
 import { TaskListScope } from "../lib/visibleRows";
-import SectionHeader, { AddSectionRow } from "./SectionHeader";
+import SectionHeader from "./SectionHeader";
 import SortableTaskRow from "./SortableTaskRow";
 import SubtaskRows from "./SubtaskRows";
 import TaskComposer from "./TaskComposer";
@@ -52,7 +52,6 @@ export interface SectionGrouping {
   onDelete: (section: SectionDto) => void;
   /** `-1` up, `+1` down — the list's stand-in for dragging a column. */
   onMove: (section: SectionDto, delta: -1 | 1) => void;
-  onAddSection: () => void;
 }
 
 export interface TaskListProps {
@@ -223,9 +222,9 @@ export default function TaskList({
               branch={branch}
               composing={composing}
               setComposing={setComposing}
+              listId={listDomId}
             />
           ))}
-          <AddSectionRow onAdd={grouping.onAddSection} />
           {footer}
         </ul>
       </TaskListScope.Provider>
@@ -339,6 +338,7 @@ function SectionBlock({
   branch,
   composing,
   setComposing,
+  listId,
 }: {
   group: SectionGroup;
   grouping: SectionGrouping;
@@ -347,11 +347,11 @@ function SectionBlock({
   branch: (task: TaskDto) => ReactNode;
   composing: string | null;
   setComposing: (key: string | null) => void;
+  listId: string;
 }) {
   const key = group.section?.id ?? NO_SECTION;
   const collapsed = grouping.collapsed.has(key);
-  const showHeader =
-    group.section !== null || (grouping.sections.length > 0 && group.tasks.length > 0);
+  const showHeader = group.section !== null || grouping.sections.length > 0 || group.tasks.length > 0;
 
   return (
     <>
@@ -365,6 +365,8 @@ function SectionBlock({
           onDelete={() => group.section && grouping.onDelete(group.section)}
           onMove={(delta) => group.section && grouping.onMove(group.section, delta)}
           onAddTask={() => setComposing(composing === key ? null : key)}
+          listId={listId}
+          projectId={grouping.projectId}
         />
       )}
       {!collapsed &&

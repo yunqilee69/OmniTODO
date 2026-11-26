@@ -12,33 +12,89 @@ import {
   KeyboardSensor,
   PointerSensor,
   closestCenter,
+  pointerWithin,
+  rectIntersection,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
   type DragMoveEvent,
   type DragOverEvent,
   type DragStartEvent,
+  type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { useQueryClient } from "@tanstack/react-query";
-import { Card } from "antd";
-import { useState, type ReactNode } from "react";
+import { App as AntApp, Card } from "antd";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { api, type Page, type TaskDto, type TaskPatch } from "../api/client";
 import { qk } from "../api/queryKeys";
 import { rowRuleInset } from "../lib/layout";
 import {
   indentDeltaFromDrag,
   planPlacement,
-  resolveDropBand,
+  resolveTaskDropBand,
   type Placement,
 } from "../lib/nestDrop";
 import { reorderSubsequence } from "../lib/reorder";
-import { sectionForSlot } from "../lib/sections";
+import { planSectionHeaderDrop, sectionForSlot, sectionPatchForDrop } from "../lib/sections";
 import { readVisibleRows } from "../lib/visibleRows";
 
 /** Droppable id for a sidebar project row. */
 export const projectDropId = (projectId: string) => `project:${projectId}`;
 export const isProjectDropId = (id: string | number) => String(id).startsWith("project:");
+
+/** Droppable id for a section header in the project list. */
+export const sectionDropId = (sectionKey: string) => `section-header:${sectionKey}`;
+export const isSectionDropId = (id: string | number) => String(id).startsWith("section-header:");
+
+const kindOf = (data: unknown): string | undefined =>
+  (data as { kind?: string } | undefined)?.kind;
+
+/**
+ * Keep the pointer inside an explicit target.
+ *
+ * `closestCenter` treats the nearest row as the target even when the pointer is
+ * between rows or over a header. Here a task row or a section header only counts
+ * while the pointer is within it; the collapsed sidebar stays available by its
+ * centre so keyboard and project drops keep working.
+ */
+export const listCollision: CollisionDetection = (args) => {
+  const within = pointerWithin(args);
+  const listHits = within.filter((hit) => {
+    const data = args.droppableContainers.find((c) => c.id === hit.id)?.data.current;
+    const kind = kindOf(data);
+    return kind === "task" || kind === "section";
+  });
+  if (listHits.length > 0) return smallest(listHits, args.droppableRects);
+  const projects = within.filter((hit) => isProjectDropId(hit.id));
+  if (projects.length > 0) return projects;
+  const tasks = args.droppableContainers.filter(
+    (container) => kindOf(container.data.current) === "task",
+  );
+  return tasks.length > 0 ? closestCenter({ ...args, droppableContainers: tasks }) : closestProject(args);
+};
+
+const smallest = (
+  hits: ReturnType<CollisionDetection>,
+  rects: Parameters<CollisionDetection>[0]["droppableRects"],
+) =>
+  [...hits].sort((a, b) => area(rects, a.id) - area(rects, b.id));
+
+const area = (
+  rects: Parameters<CollisionDetection>[0]["droppableRects"],
+  id: UniqueIdentifier,
+) => {
+  const rect = rects.get(id);
+  return rect ? rect.width * rect.height : Number.POSITIVE_INFINITY;
+};
+
+const closestProject = (args: Parameters<CollisionDetection>[0]) => {
+  const projects = args.droppableContainers.filter((c) => isProjectDropId(c.id));
+  return projects.length > 0
+    ? rectIntersection({ ...args, droppableContainers: projects })
+    : [];
+};
 
 /** A cached task list is a page; a cached branch is the bare array the
  *  `task_list_subtasks` command returns. Both are read here. */
@@ -49,6 +105,16 @@ const cachedItems = (data: CachedTasks | undefined): TaskDto[] =>
 
 /** Read the dragged/over task from any cached task list, including an expanded
  *  branch — a subtask is only ever in a subtask cache. */
+function cachedProjectTasks(qc: ReturnType<typeof useQueryClient>, projectId: string): TaskDto[] {
+  const byId = new Map<string, TaskDto>();
+  for (const [, data] of qc.getQueriesData<CachedTasks>({ queryKey: qk.tasksAll })) {
+    for (const task of cachedItems(data)) {
+      if (task.project_id === projectId && !task.parent_id) byId.set(task.id, task);
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.sort_order - b.sort_order);
+}
+
 export function findCachedTask(qc: ReturnType<typeof useQueryClient>, id: string): TaskDto | null {
   for (const key of [qk.tasksAll, qk.subtasksAll]) {
     for (const [, data] of qc.getQueriesData<CachedTasks>({ queryKey: key })) {
@@ -123,8 +189,10 @@ interface DropResolution {
 
 export function TaskDndProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
+  const { message } = AntApp.useApp();
   const [draggingTask, setDraggingTask] = useState<TaskDto | null>(null);
   const [dropLine, setDropLine] = useState<DropLine | null>(null);
+  const [highlight, setHighlight] = useState<string | null>(null);
 
   const sensors = useSensors(
     // A small distance threshold keeps plain clicks (open / complete) working.
@@ -146,6 +214,7 @@ export function TaskDndProvider({ children }: { children: ReactNode }) {
   const clearDrag = () => {
     setDraggingTask(null);
     setDropLine(null);
+    setHighlight(null);
   };
 
   const onDragStart = (event: DragStartEvent) => {
@@ -164,7 +233,8 @@ export function TaskDndProvider({ children }: { children: ReactNode }) {
     const activeId = String(event.active.id);
     const overId = event.over ? String(event.over.id) : null;
     const rect = event.over?.rect;
-    if (!overId || isProjectDropId(overId) || overId === activeId || !rect) return null;
+    const overKind = kindOf(event.over?.data.current);
+    if (!overId || isProjectDropId(overId) || overKind === "section" || overId === activeId || !rect) return null;
     const pointerY = pointerInRow(event);
     if (pointerY === null) return null;
 
@@ -173,7 +243,7 @@ export function TaskDndProvider({ children }: { children: ReactNode }) {
     // knows which branches are expanded (`lib/visibleRows.ts`).
     const listId = event.over?.data.current?.listId;
     const rows = readVisibleRows(typeof listId === "string" ? document.getElementById(listId) : null);
-    const band = resolveDropBand(pointerY, rect.height);
+    const band = resolveTaskDropBand(pointerY, rect.height);
     const placement = planPlacement({
       rows,
       activeId,
@@ -202,7 +272,17 @@ export function TaskDndProvider({ children }: { children: ReactNode }) {
 
   /** Track the landing slot while the pointer moves, and draw its line. */
   const trackDrop = (event: DragMoveEvent | DragOverEvent) => {
-    setDropLine(resolve(event)?.line ?? null);
+    const resolved = resolve(event);
+    const over = event.over;
+    const kind = kindOf(over?.data.current);
+    const target =
+      kind === "section"
+        ? String(over?.id)
+        : resolved?.placement.parent && event.over
+          ? String(event.over.id)
+          : null;
+    setHighlight(target);
+    setDropLine(resolved?.line ?? null);
   };
 
   const onDragOver = (event: DragOverEvent) => trackDrop(event);
@@ -215,6 +295,11 @@ export function TaskDndProvider({ children }: { children: ReactNode }) {
     const plan = resolved?.placement ?? null;
     clearDrag();
     if (!overId) return;
+
+    if (isSectionDropId(overId)) {
+      await dropOnSection(activeId, event.over?.data.current);
+      return;
+    }
 
     // Dropped on a project in the sidebar: move it there, appending to the end.
     if (isProjectDropId(overId)) {
@@ -253,10 +338,8 @@ export function TaskDndProvider({ children }: { children: ReactNode }) {
     // An unknown row — dragged in from a list this cache does not hold — is only
     // ever *given* a section, never stripped of one, because the cache cannot say
     // it had one. A row already known to be unfiled needs no write either.
-    const filed = active ? (active.section_id ?? null) : undefined;
-    if (plan.depth === 0 && filed !== resolved?.sectionId) {
-      if (resolved?.sectionId) patch.section_id = resolved.sectionId;
-      else if (filed === null) patch.clear_section_id = true;
+    if (plan.depth === 0) {
+      Object.assign(patch, sectionPatchForDrop(active?.section_id, resolved?.sectionId ?? null));
     }
 
     try {
@@ -269,21 +352,65 @@ export function TaskDndProvider({ children }: { children: ReactNode }) {
     } catch {
       // The core refused the move — into the task's own subtree, or past the
       // depth cap. The refetch below puts the row back where it came from.
+      message.error("无法移动任务");
     }
     invalidate(reparented);
+  };
+
+  const dropOnSection = async (activeId: string, data: unknown) => {
+    const target = data as { sectionId?: string | null; projectId?: string; listId?: string } | undefined;
+    const projectId = target?.projectId;
+    const tasks = projectId ? cachedProjectTasks(qc, projectId) : [];
+    const active = findCachedTask(qc, activeId);
+    if (!active || tasks.length === 0) return;
+    const toSectionId = target?.sectionId || null;
+    const plan = planSectionHeaderDrop({ tasks, active, toSectionId });
+    if (!plan) return;
+
+    const snapshots = qc.getQueriesData<CachedTasks>({ queryKey: qk.tasksAll });
+    qc.setQueriesData<CachedTasks>({ queryKey: qk.tasksAll }, (data) => {
+      if (!data || Array.isArray(data)) return data;
+      if (!data.items.some((task) => task.id === activeId)) return data;
+      const present = new Set(data.items.map((task) => task.id));
+      if (!plan.order.every((id) => present.has(id))) return data;
+      const byId = new Map(data.items.map((task) => [task.id, task]));
+      return {
+        ...data,
+        items: reorderSubsequence(data.items, plan.order).map((task) =>
+          task.id === activeId
+            ? { ...task, parent_id: null, section_id: toSectionId }
+            : byId.get(task.id) ?? task,
+        ),
+      };
+    });
+
+    const patch: TaskPatch = {};
+    if (active.parent_id) patch.clear_parent_id = true;
+    if ((active.section_id ?? null) !== toSectionId) {
+      if (toSectionId) patch.section_id = toSectionId;
+      else patch.clear_section_id = true;
+    }
+    try {
+      if (Object.keys(patch).length > 0) await api.taskUpdate(activeId, patch);
+      await api.taskReorder(plan.order);
+    } catch {
+      for (const [key, value] of snapshots) qc.setQueryData(key, value);
+      message.error("无法移动到板块");
+    }
+    invalidate(Boolean(active.parent_id));
   };
 
   return (
     <DndContext
       sensors={sensors}
-      collisionDetection={closestCenter}
+      collisionDetection={listCollision}
       onDragStart={onDragStart}
       onDragMove={trackDrop}
       onDragOver={onDragOver}
       onDragEnd={onDragEnd}
       onDragCancel={clearDrag}
     >
-      {children}
+      <TaskDropHighlight.Provider value={highlight}>{children}</TaskDropHighlight.Provider>
       {dropLine ? (
         <div
           className="drop-line"
@@ -303,3 +430,7 @@ export function TaskDndProvider({ children }: { children: ReactNode }) {
 
 /** Appended to the end of a manual list when dropping onto a project. */
 export const APPEND_SORT_ORDER = 1_000_000;
+
+/** The explicit row or section header currently targeted by a drag. */
+export const TaskDropHighlight = createContext<string | null>(null);
+export const useTaskDropHighlight = () => useContext(TaskDropHighlight);

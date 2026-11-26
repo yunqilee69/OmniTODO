@@ -1,17 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import {
-  Button,
-  Divider,
-  Flex,
-  Modal,
-  Segmented,
-  Space,
-  Switch,
-  Tooltip,
-  Typography,
-} from "antd";
+import { Button, Segmented, Space, Tooltip, Typography } from "antd";
 import { SettingOutlined } from "@ant-design/icons";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useParams } from "react-router-dom";
 import { api, type Sort } from "../api/client";
 import { qk } from "../api/queryKeys";
@@ -19,20 +9,13 @@ import BoardView from "../components/BoardView";
 import CalendarBoard from "../components/CalendarBoard";
 import PageContent from "../components/PageContent";
 import PageHeader from "../components/PageHeader";
+import { useProjectSettings } from "../components/ProjectSettingsDialog";
 import TaskComposer from "../components/TaskComposer";
 import TaskList, { type SectionGrouping } from "../components/TaskList";
 import { useProjectSections } from "../hooks/useProjectSections";
 import { useSetting } from "../hooks/useSetting";
 import { projectFilter } from "../lib/filter";
 import { useUiStore } from "../stores/ui";
-
-/** Ordering choices offered by the project's display settings (§13.1). */
-const SORT_OPTIONS: { value: Sort; label: string }[] = [
-  { value: "manual", label: "手动" },
-  { value: "dueasc", label: "截止日期" },
-  { value: "createddesc", label: "创建时间" },
-  { value: "prioritydesc", label: "优先级" },
-];
 
 /** Which way a project's tasks are laid out (Todoist's `view_mode`). */
 type ProjectViewMode = "list" | "board" | "calendar";
@@ -59,12 +42,9 @@ const VIEW_OPTIONS: { value: ProjectViewMode; label: string }[] = [
 export default function ProjectView() {
   const { id = "" } = useParams();
   const selectTask = useUiStore((s) => s.selectTask);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const { value: showCompleted, set: setShowCompleted } = useSetting<boolean>(
-    "ui.project.show_completed",
-    true,
-  );
-  const { value: sort, set: setSort } = useSetting<Sort>("ui.project.sort", "manual");
+  const { open: openProjectSettings } = useProjectSettings();
+  const { value: showCompleted } = useSetting<boolean>("ui.project.show_completed", true);
+  const { value: sort } = useSetting<Sort>("ui.project.sort", "manual");
   const { value: mode, set: setMode } = useSetting<ProjectViewMode>("ui.project.view_mode", "list");
 
   const { data: project } = useQuery({
@@ -93,7 +73,6 @@ export default function ProjectView() {
     // count, which is what the dialog is about to release or delete.
     onDelete: (section) => sections.promptDelete(section, section.task_count),
     onMove: sections.move,
-    onAddSection: sections.promptCreate,
   };
 
   return (
@@ -137,7 +116,7 @@ export default function ProjectView() {
                 size="small"
                 aria-label="项目显示设置"
                 icon={<SettingOutlined />}
-                onClick={() => setSettingsOpen(true)}
+                onClick={() => id && openProjectSettings(id)}
               />
             </Tooltip>
           </Space>
@@ -177,39 +156,6 @@ export default function ProjectView() {
         </PageContent>
       )}
 
-      <Modal
-        open={settingsOpen}
-        title="显示设置"
-        footer={null}
-        onCancel={() => setSettingsOpen(false)}
-      >
-        <Flex vertical gap={16} style={{ paddingTop: 4 }}>
-          <Flex align="flex-start" justify="space-between" gap={16}>
-            <Flex vertical gap={2}>
-              <Typography.Text>显示已完成的任务</Typography.Text>
-              <Typography.Text type="secondary" className="text-[11px]">
-                关闭后列表和看板只留未完成的，顶部计数仍统计全部。
-              </Typography.Text>
-            </Flex>
-            <Switch checked={showCompleted} onChange={(v) => setShowCompleted(v)} />
-          </Flex>
-
-          <Divider style={{ margin: 0 }} />
-
-          <Flex vertical gap={6}>
-            <Typography.Text>排序方式</Typography.Text>
-            <Segmented
-              block
-              value={sort}
-              onChange={(v) => setSort(v as Sort)}
-              options={SORT_OPTIONS}
-            />
-            <Typography.Text type="secondary" className="text-[11px]">
-              只有「手动」可以拖拽调整顺序；看板始终按手动顺序排列每一列。
-            </Typography.Text>
-          </Flex>
-        </Flex>
-      </Modal>
     </section>
   );
 }

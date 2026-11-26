@@ -1,12 +1,13 @@
 import { DndContext, useDndContext, type DroppableContainers } from "@dnd-kit/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App as AntApp } from "antd";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PROJECT_COLORS } from "../lib/projectColors";
 import { useUiStore } from "../stores/ui";
 import NavMenu from "./NavMenu";
+import { ProjectSettingsProvider } from "./ProjectSettingsDialog";
 
 // Hoisted so the module factory can reach them (vitest runs the factory first).
 const { projectList, tagList, projectCreate, projectUpdate } = vi.hoisted(() => ({
@@ -39,16 +40,23 @@ function RegistryProbe() {
 }
 
 function mount() {
+  const projectSettings = {
+    projectId: null,
+    open: (projectId: string) => useUiStore.setState({ selectedTaskId: projectId }),
+    close: () => useUiStore.setState({ selectedTaskId: null }),
+  };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <AntApp>
+        <ProjectSettingsProvider value={projectSettings}>
         <MemoryRouter>
           <DndContext>
             <NavMenu />
             <RegistryProbe />
           </DndContext>
         </MemoryRouter>
+        </ProjectSettingsProvider>
       </AntApp>
     </QueryClientProvider>,
   );
@@ -56,7 +64,7 @@ function mount() {
 
 beforeEach(() => {
   registry = null;
-  useUiStore.setState({ sidebarCollapsed: false });
+  useUiStore.setState({ sidebarCollapsed: false, selectedTaskId: null });
   projectList.mockResolvedValue([
     { id: "p1", name: "示例项目", color: PROJECT_COLORS[0], stats: { open: 2, completed: 0 } },
   ]);
@@ -100,27 +108,11 @@ describe("NavMenu project colour", () => {
     );
   });
 
-  it("writes the colour chosen in the edit dialog", async () => {
+  it("opens shared project settings for the clicked project without navigating", async () => {
     mount();
     fireEvent.click(await screen.findByRole("button", { name: "项目操作：示例项目" }));
     fireEvent.click(await screen.findByText("编辑"));
 
-    const dialog = await screen.findByRole("dialog");
-    // The palette opens behind the current colour's swatch; a radio group, so
-    // the checked entry is the colour the project is drawn in right now.
-    fireEvent.click(within(dialog).getByRole("button", { name: "项目颜色" }));
-    expect(
-      await screen.findByRole("radio", { name: `颜色 ${PROJECT_COLORS[0]}` }),
-    ).toBeChecked();
-    fireEvent.click(screen.getByRole("radio", { name: `颜色 ${PROJECT_COLORS[4]}` }));
-    // antd's two-character CJK buttons carry a rendered space, so match loosely.
-    fireEvent.click(within(dialog).getByRole("button", { name: /保\s*存/ }));
-
-    await waitFor(() =>
-      expect(projectUpdate).toHaveBeenCalledWith("p1", {
-        name: "示例项目",
-        color: PROJECT_COLORS[4],
-      }),
-    );
+    expect(useUiStore.getState().selectedTaskId).toBe("p1");
   });
 });

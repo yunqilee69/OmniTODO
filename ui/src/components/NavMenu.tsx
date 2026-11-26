@@ -6,9 +6,7 @@ import {
   Dropdown,
   Input,
   Menu,
-  Modal,
   Tooltip,
-  Typography,
   type MenuProps,
 } from "antd";
 import { useState, type CSSProperties } from "react";
@@ -18,7 +16,7 @@ import { qk } from "../api/queryKeys";
 import { nextProjectColor, PROJECT_COLORS } from "../lib/projectColors";
 import { useUiStore } from "../stores/ui";
 import { projectDropId } from "./DndProvider";
-import ProjectColorPicker from "./ProjectColorPicker";
+import { useProjectSettings } from "./ProjectSettingsDialog";
 import {
   BulbOutlined,
   CalendarOutlined,
@@ -161,12 +159,10 @@ export default function NavMenu() {
   const location = useLocation();
   const qc = useQueryClient();
   const { modal, message } = AntApp.useApp();
+  const { open: openProjectSettings } = useProjectSettings();
   const [name, setName] = useState("");
   const [newColor, setNewColor] = useState<string>(PROJECT_COLORS[0]);
   const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<ProjectDto | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editColor, setEditColor] = useState<string>(PROJECT_COLORS[0]);
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem(PROJECTS_COLLAPSED_KEY) === "1";
@@ -203,15 +199,6 @@ export default function NavMenu() {
     },
   });
 
-  const rename = useMutation({
-    mutationFn: (v: { id: string; name: string; color: string }) =>
-      api.projectUpdate(v.id, { name: v.name, color: v.color }),
-    onSuccess: () => {
-      setEditing(null);
-      qc.invalidateQueries({ queryKey: qk.projects });
-    },
-  });
-
   const remove = useMutation({
     mutationFn: (id: string) => api.projectDelete(id),
     onSuccess: () => {
@@ -222,23 +209,15 @@ export default function NavMenu() {
   });
 
   const startEdit = (project: ProjectDto) => {
-    setEditing(project);
-    setEditName(project.name);
-    // A project with no colour yet starts on the one it would be given anyway,
-    // so saving the dialog (which writes the colour) is a visible change and not
-    // a silent one.
-    setEditColor(project.color ?? freeColor());
+    // Opens the same dialog the project header's gear does. The id is the row's,
+    // so editing a project that is not the open view does not navigate.
+    openProjectSettings(project.id);
   };
 
   /** Opens the inline "new project" field on a colour nothing else is using. */
   const startAdd = () => {
     setNewColor(freeColor());
     setAdding(true);
-  };
-
-  const saveEdit = () => {
-    if (!editing || !editName.trim()) return;
-    rename.mutate({ id: editing.id, name: editName.trim(), color: editColor });
   };
 
   /** Deleting a project takes its tasks with it (design §5.7), so confirm first. */
@@ -406,38 +385,6 @@ export default function NavMenu() {
         onSelect={onSelect}
         style={{ borderInlineEnd: "none", background: "transparent" }}
       />
-      <Modal
-        open={editing !== null}
-        title="编辑项目"
-        okText="保存"
-        cancelText="取消"
-        confirmLoading={rename.isPending}
-        okButtonProps={{ disabled: !editName.trim() }}
-        onOk={() => saveEdit()}
-        onCancel={() => setEditing(null)}
-      >
-        <div className="flex flex-col gap-3">
-          <Input
-            autoFocus
-            value={editName}
-            placeholder="项目名"
-            onChange={(e) => setEditName(e.target.value)}
-            onPressEnter={() => saveEdit()}
-          />
-          {/* The same swatch the project is drawn with everywhere else: the dot
-              in the rail, the block on the calendar, the chip on a row in a view
-              that spans projects. */}
-          <div className="flex items-center gap-2">
-            <Typography.Text type="secondary" className="text-xs">
-              颜色
-            </Typography.Text>
-            <ProjectColorPicker value={editColor} onChange={setEditColor} />
-            <Typography.Text type="secondary" className="text-xs">
-              在日历、标签等跨项目视图里用它区分这个项目的任务
-            </Typography.Text>
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 }

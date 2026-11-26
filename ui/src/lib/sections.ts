@@ -18,7 +18,7 @@
 //!   columns there is no observable difference, because nothing renders a
 //!   project's tasks as one flat run once sections exist.
 
-import type { SectionDto, TaskDto } from "../api/client";
+import type { SectionDto, TaskDto, TaskPatch } from "../api/client";
 import type { VisibleRow } from "./nestDrop";
 
 /** A column of the board, or a block of the list. */
@@ -181,6 +181,40 @@ export function planColumnReorder(args: {
  * hangs off: dropping a task beside a nested row files it with that branch's
  * section rather than yanking it into "no section".
  */
+/**
+ * Where a task lands when its explicit target is a section header.
+ *
+ * The task becomes a top-level member of that group. Existing members keep
+ * their relative order; hidden members are supplied by the caller, so a folded
+ * group is not treated as empty. `null` means the drop changes nothing.
+ */
+export function planSectionHeaderDrop(args: {
+  tasks: readonly TaskDto[];
+  active: Pick<TaskDto, "id" | "parent_id" | "section_id">;
+  toSectionId: string | null;
+}): { order: string[] } | null {
+  const { tasks, active, toSectionId } = args;
+  const rest = tasks.filter((t) => t.id !== active.id);
+  const present = tasks.some((t) => t.id === active.id);
+  if (present && !active.parent_id && active.section_id === toSectionId) return null;
+  const at = rest.reduce(
+    (index, task, i) => ((task.section_id ?? null) === toSectionId ? i + 1 : index),
+    rest.length,
+  );
+  const order = rest.map((task) => task.id);
+  order.splice(at, 0, active.id);
+  return { order };
+}
+
+/** The section field changes needed for a top-level task drop. */
+export function sectionPatchForDrop(
+  currentSectionId: string | null | undefined,
+  targetSectionId: string | null,
+): Pick<TaskPatch, "section_id" | "clear_section_id"> {
+  if (currentSectionId === undefined || currentSectionId === targetSectionId) return {};
+  return targetSectionId ? { section_id: targetSectionId } : { clear_section_id: true };
+}
+
 export function sectionForSlot(rows: readonly VisibleRow[], overId: string): string | null {
   const byId = new Map(rows.map((r) => [r.id, r]));
   let cursor = byId.get(overId);

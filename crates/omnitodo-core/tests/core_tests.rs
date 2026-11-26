@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use sha2::Digest;
 use omnitodo_core::clock::now_ms;
 use omnitodo_core::domain::*;
 use omnitodo_core::service::importexport::{
@@ -551,21 +552,60 @@ async fn attachments_blob_managed_and_gc() {
         .await
         .unwrap();
 
-    // Blob: stored in DB, round-trips bytes.
-    let a1 = core
-        .add_blob(&t.id, "note.txt", b"hello world", Some("text/plain".into()))
-        .await
-        .unwrap();
-    assert_eq!(a1.storage_kind, StorageKind::Blob);
-    assert_eq!(core.attachment_data(&a1.id).await.unwrap(), b"hello world");
-    assert_eq!(a1.sha256.as_deref().unwrap().len(), 64);
+    // Historical blob rows remain readable and can be opened/deleted.
+    let blob_id = "historical-blob";
+    let ts = now_ms();
+    sqlx::query(
+        "INSERT INTO attachments (id, task_id, file_name, storage_kind, rel_path, data, \
+         mime_type, size_bytes, sha256, created_at, updated_at, version, device_id) \
+         VALUES (?, ?, 'note.txt', 'blob', NULL, ?, 'text/plain', 11, NULL, ?, ?, 1, 'test')",
+    )
+    .bind(blob_id)
+    .bind(&t.id)
+    .bind(b"hello world".as_slice())
+    .bind(ts)
+    .bind(ts)
+    .execute(&core.pool)
+    .await
+    .unwrap();
+    assert_eq!(core.attachment_data(&blob_id.into()).await.unwrap(), b"hello world");
+    let opened_blob = core.attachment_open_path(&blob_id.into()).await.unwrap();
+    assert_eq!(opened_blob.extension().and_then(|e| e.to_str()), Some("txt"));
+    assert_eq!(std::fs::read(opened_blob).unwrap(), b"hello world");
 
-    // Managed: file lands under <data_dir>/attachments and is content-addressed.
-    let src = tempfile::NamedTempFile::new().unwrap();
+    // New path uploads, including the legacy blob entry point, always write
+    // content-addressed files and leave attachments.data NULL.
+    let src = tempfile::NamedTempFile::with_suffix(".txt").unwrap();
     std::fs::write(src.path(), b"managed payload").unwrap();
-    let a2 = core.add_managed(&t.id, src.path()).await.unwrap();
+    let a2 = core.add_blob_from_path(&t.id, src.path(), None).await.unwrap();
     assert_eq!(a2.storage_kind, StorageKind::Managed);
     assert_eq!(core.attachment_data(&a2.id).await.unwrap(), b"managed payload");
+    let (payload, rel): (Option<Vec<u8>>, Option<String>) = sqlx::query_as(
+        "SELECT data, rel_path FROM attachments WHERE id = ?",
+    )
+    .bind(&a2.id)
+    .fetch_one(&core.pool)
+    .await
+    .unwrap();
+    assert!(payload.is_none());
+    let rel = rel.unwrap();
+    assert!(core.attachments_root.join(&rel).is_file());
+    let log_count: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM op_log WHERE entity_type = 'attachment' AND entity_id = ? AND op = 'insert'",
+    )
+    .bind(&a2.id)
+    .fetch_one(&core.pool)
+    .await
+    .unwrap();
+    assert_eq!(log_count.0, 1);
+
+    // Same bytes deduplicate to the same backing path.
+    let a3 = core.add_managed(&t.id, src.path()).await.unwrap();
+    assert_eq!(a3.rel_path.as_deref(), Some(rel.as_str()));
+    let opened = core.attachment_open_path(&a2.id).await.unwrap();
+    assert_eq!(opened.extension().and_then(|e| e.to_str()), Some("txt"));
+    assert_ne!(opened, core.attachments_root.join(rel));
+    assert_eq!(std::fs::read(opened).unwrap(), b"managed payload");
     assert_eq!(core.check_missing(&t.id).await.unwrap().len(), 0);
 
     // Task detail reports attachments.
@@ -582,6 +622,72 @@ async fn attachments_blob_managed_and_gc() {
     // GC removes the orphaned managed file.
     let removed = core.gc_attachments().await.unwrap();
     assert_eq!(removed, 1);
+}
+
+#[tokio::test]
+async fn managed_attachment_transaction_failure_cleans_only_owned_unreferenced_file() {
+    let (core, _d) = core().await;
+    let t = core
+        .create_task(CreateTaskInput { title: "t".into(), ..Default::default() })
+        .await
+        .unwrap();
+    let src = tempfile::NamedTempFile::with_suffix(".bin").unwrap();
+    std::fs::write(src.path(), b"transaction failure payload").unwrap();
+    let first = core.add_managed(&t.id, src.path()).await.unwrap();
+    let shared_path = core.attachments_root.join(first.rel_path.as_deref().unwrap());
+
+    sqlx::query(
+        "CREATE TRIGGER fail_attachment_log BEFORE INSERT ON op_log \
+         WHEN NEW.entity_type = 'attachment' BEGIN SELECT RAISE(FAIL, 'injected log failure'); END",
+    )
+    .execute(&core.pool)
+    .await
+    .unwrap();
+    let err = core.add_managed(&t.id, src.path()).await.unwrap_err();
+    assert!(format!("{err}").contains("injected log failure"));
+    assert!(shared_path.is_file());
+    let rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM attachments WHERE rel_path = ? AND deleted_at IS NULL")
+        .bind(first.rel_path.as_deref().unwrap())
+        .fetch_one(&core.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows.0, 1);
+    let log_count: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM op_log WHERE entity_type = 'attachment' AND entity_id = ? AND op = 'insert'",
+    )
+    .bind(&first.id)
+    .fetch_one(&core.pool)
+    .await
+    .unwrap();
+    assert_eq!(log_count.0, 1);
+}
+
+#[tokio::test]
+async fn managed_attachment_insert_failure_cleans_new_unreferenced_file() {
+    let (core, _d) = core().await;
+    let t = core
+        .create_task(CreateTaskInput { title: "t".into(), ..Default::default() })
+        .await
+        .unwrap();
+    let src = tempfile::NamedTempFile::with_suffix(".bin").unwrap();
+    std::fs::write(src.path(), b"insert failure payload").unwrap();
+    sqlx::query(
+        "CREATE TRIGGER fail_attachment_insert BEFORE INSERT ON attachments \
+         WHEN NEW.storage_kind = 'managed' BEGIN SELECT RAISE(FAIL, 'injected insert failure'); END",
+    )
+    .execute(&core.pool)
+    .await
+    .unwrap();
+    let err = core.add_managed(&t.id, src.path()).await.unwrap_err();
+    assert!(format!("{err}").contains("injected insert failure"));
+    let sha = hex::encode(sha2::Sha256::digest(b"insert failure payload"));
+    let rel = format!("{}/{}/{}", &sha[..2], &sha[2..4], sha);
+    assert!(!core.attachments_root.join(rel).exists());
+    let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM attachments WHERE storage_kind = 'managed'")
+        .fetch_one(&core.pool)
+        .await
+        .unwrap();
+    assert_eq!(count.0, 0);
 }
 
 #[tokio::test]

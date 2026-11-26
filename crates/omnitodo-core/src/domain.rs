@@ -392,6 +392,20 @@ pub struct AttachmentDto {
     pub created_at: i64,
 }
 
+/// Bounded bytes for an in-app raster preview. `reason` tells the UI why no
+/// bytes are present without exposing a filesystem path.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentPreview {
+    pub data: Option<Vec<u8>>,
+    pub reason: Option<String>,
+}
+
+impl AttachmentPreview {
+    pub fn not_image() -> Self { Self { data: None, reason: Some("not-image".into()) } }
+    pub fn too_large() -> Self { Self { data: None, reason: Some("too-large".into()) } }
+    pub fn missing() -> Self { Self { data: None, reason: Some("missing".into()) } }
+}
+
 impl AttachmentDto {
     pub fn from_attachment(a: &Attachment) -> Self {
         AttachmentDto {

@@ -262,6 +262,11 @@ export interface AttachmentDto {
   created_at: number;
 }
 
+export interface AttachmentPreview {
+  data: number[] | null;
+  reason: "not-image" | "too-large" | "missing" | null;
+}
+
 export interface CreateSectionInput {
   project_id: Id;
   name: string;
@@ -360,7 +365,8 @@ export const api = {
   attachmentAddManaged: (taskId: Id, path: string) =>
     invoke<AttachmentDto>("attachment_add_managed", { taskId, path }),
   attachmentList: (taskId: Id) => invoke<AttachmentDto[]>("attachment_list", { taskId }),
-  attachmentOpen: (id: Id) => invoke<string>("attachment_open", { id }),
+  attachmentOpen: (id: Id) => invoke<void>("attachment_open", { id }),
+  attachmentPreview: (id: Id) => invoke<AttachmentPreview>("attachment_preview", { id }),
   attachmentRemove: (id: Id) => invoke<void>("attachment_remove", { id }),
 
   // search & quick add
