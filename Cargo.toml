@@ -19,7 +19,9 @@ license = "MIT"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "1"
-uuid = { version = "1", features = ["v7", "serde"] }
+# v7 = time-ordered ids (see `Core::new_id`); v4 = random names for staging
+# files in the attachment store, where ordering means nothing.
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 sqlx = { version = "0.8", default-features = false, features = [
