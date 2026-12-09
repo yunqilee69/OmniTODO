@@ -135,14 +135,28 @@ jobs:
           cargo build --release -p omnitodo-mcp --target x86_64-apple-darwin
           cargo build --release -p omnitodo-mcp --target aarch64-apple-darwin
           mkdir -p omnitodo-desktop/binaries
-          # Tauri 按 `binaries/omnitodo-mcp-<target-triple>` 找侧车（tauri-utils
-          # external_binaries 直接拼 --target 的原值），universal 构建要找的就是
-          # 这个名字，所以必须是 lipo 出来的胖二进制，而不是两份单架构文件。
+          # 三个文件都要，缺一不可——universal 构建分两段找侧车：
+          #
+          # 1）`tauri build --target universal-apple-darwin` 是「先按架构各编译一次、
+          #    再 lipo」（tauri-cli interface/rust/desktop.rs 的 universal 分支会把
+          #    target 逐个替换成具体 triple）。每次 per-arch `cargo build` 都会跑
+          #    omnitodo-desktop 的 build script，而 tauri-build 的 copy_binaries 是
+          #    拿 `--target` 原值直接拼 `binaries/omnitodo-mcp-<triple>`（tauri-utils
+          #    resources::external_binaries），所以两个单架构文件必须先存在，否则
+          #    build script 就先失败，根本走不到 lipo。
+          cp target/x86_64-apple-darwin/release/omnitodo-mcp \
+             omnitodo-desktop/binaries/omnitodo-mcp-x86_64-apple-darwin
+          cp target/aarch64-apple-darwin/release/omnitodo-mcp \
+             omnitodo-desktop/binaries/omnitodo-mcp-aarch64-apple-darwin
+          # 2）打包阶段 bundler 收到的 target 仍是 `universal-apple-darwin`，
+          #    它按同一个原值拼名字找侧车（tauri-bundler settings.rs），所以还要
+          #    一个 lipo 出来的胖二进制，否则 .app 里不会带上 MCP 服务。
           lipo -create \
             target/x86_64-apple-darwin/release/omnitodo-mcp \
             target/aarch64-apple-darwin/release/omnitodo-mcp \
             -output omnitodo-desktop/binaries/omnitodo-mcp-universal-apple-darwin
           lipo -info omnitodo-desktop/binaries/omnitodo-mcp-universal-apple-darwin
+          ls -l omnitodo-desktop/binaries/
 
       - name: Bundle installers
         working-directory: omnitodo-desktop

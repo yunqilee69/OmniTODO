@@ -168,10 +168,17 @@ artifacts，不建 Release（用来试跑）。
 - macOS 出的是 **universal** 包（`tauri build --target universal-apple-darwin`，需要先
   `rustup target add x86_64-apple-darwin aarch64-apple-darwin`）。Tauri 只把**主程序**
   lipo 成胖二进制（`crates/tauri-cli/src/interface/rust/desktop.rs` 里那一小段 `lipo`），
-  侧车得自己合并：工作流把两个架构的 `omnitodo-mcp` 用 `lipo -create` 合成
-  `omnitodo-desktop/binaries/omnitodo-mcp-universal-apple-darwin`。名字不能省——Tauri 找侧车
-  是拿 `externalBin` 直接拼 `--target` 的原值（`tauri-utils` 的 `external_binaries`），
-  universal 构建要找的就是这个名字，给它两个单架构文件反而不对。
+  侧车得自己合并。universal 构建要**三个**侧车文件，缺一不可：
+  `binaries/omnitodo-mcp-x86_64-apple-darwin`、`binaries/omnitodo-mcp-aarch64-apple-darwin`
+  两个单架构文件，外加 `lipo -create` 合成的 `binaries/omnitodo-mcp-universal-apple-darwin`。
+  原因是 universal 构建分两段找侧车：`tauri build --target universal-apple-darwin` 并非
+  单次 cargo 调用，而是先按架构各编译一次再 lipo（`desktop.rs` 的 universal 分支会把
+  target 逐个替换成具体 triple）；每次 per-arch `cargo build` 都会跑 `omnitodo-desktop`
+  的 build script，`tauri-build` 的 `copy_binaries` 拿 `--target` 原值直接拼
+  `binaries/omnitodo-mcp-<triple>`（`tauri-utils` 的 `external_binaries`，无 universal
+  回退），所以两个单架构文件必须先存在；随后 bundler 收到的 target 仍是
+  `universal-apple-darwin`，按同一规则找胖二进制。只给胖二进制会在 per-arch 编译阶段
+  就失败，只给单架构文件则 `.app` 里带不上 MCP 侧车。
 
 - 三端产物都是**未签名**的：Windows 触发 SmartScreen 提示，macOS 首次打开需右键→打开或
   `xattr -dr com.apple.quarantine`；签名 / 公证见文末「尚未完成」。
