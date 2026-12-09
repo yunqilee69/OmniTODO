@@ -172,6 +172,7 @@ artifacts，不建 Release（用来试跑）。
   `omnitodo-desktop/binaries/omnitodo-mcp-universal-apple-darwin`。名字不能省——Tauri 找侧车
   是拿 `externalBin` 直接拼 `--target` 的原值（`tauri-utils` 的 `external_binaries`），
   universal 构建要找的就是这个名字，给它两个单架构文件反而不对。
+
 - 三端产物都是**未签名**的：Windows 触发 SmartScreen 提示，macOS 首次打开需右键→打开或
   `xattr -dr com.apple.quarantine`；签名 / 公证见文末「尚未完成」。
 - 缓存：`ui` 与 `omnitodo-desktop` 各有一份 `package-lock.json`（根目录没有 `package.json`，
